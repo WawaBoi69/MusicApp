@@ -1,3 +1,4 @@
+using System.Linq;
 using MusicApp;
 using TMPro;
 using UnityEngine;
@@ -30,6 +31,9 @@ public class MusicUI : MonoBehaviour
     public Transform playlistContent;
     public Transform songContent;
     public float rowHeight = 40f;
+    public TMP_InputField searchInput;
+    readonly System.Collections.Generic.List<GameObject> songRows = new System.Collections.Generic.List<GameObject>();
+    readonly System.Collections.Generic.List<string> songNames = new System.Collections.Generic.List<string>();
 
     [Header("Editing")]
     public TMP_InputField playlistNameInput;
@@ -97,6 +101,8 @@ public class MusicUI : MonoBehaviour
             for (int i = 0; i < music.Songs.Count; i++)
                 if (music.Songs[i] == music.CurrentPath) { music.RemoveSong(i); break; }
         });
+
+        if (searchInput) searchInput.onValueChanged.AddListener(Search);
 
         SetUpList(playlistContent);
         SetUpList(songContent);
@@ -169,36 +175,35 @@ public class MusicUI : MonoBehaviour
 
     void RefreshSongs()
     {
-        bool canShow = Clear(songContent);
-        Button first = null;
-        for (int i = 0; canShow && i < music.Songs.Count; i++)
+        songRows.Clear();
+        songNames.Clear();
+        if (!Clear(songContent)) return;
+        for (int i = 0; i < music.Songs.Count; i++)
         {
             int index = i; // each button needs its own copy
             var info = music.Info(music.Songs[i]);
-            var row = AddRow(songContent, info.Title + " - " + info.Artist);
+            var name = info.Title + " - " + info.Artist;
+            var row = AddRow(songContent, name);
             row.onClick.AddListener(() => music.PlaySong(index));
-            if (!first) first = row;
+            songRows.Add(row.gameObject);
+            songNames.Add(name);
         }
-        Report(first);
+        if (searchInput) Search(searchInput.text);
     }
 
-    // Temporary: prints where the song rows ended up.
-    void Report(Button first)
+    // Shows only songs containing every typed word, in any order, ignoring capitals.
+    void Search(string query)
     {
-        var message = "SONG LIST: playlist '" + music.ViewedPlaylist + "' has " + music.Songs.Count + " song(s).";
-        if (!songContent) message += " Song Content slot is EMPTY.";
-        else if (!rowPrefab) message += " Row Prefab slot is EMPTY.";
-        else
+        var words = query.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < songRows.Count; i++)
         {
-            Canvas.ForceUpdateCanvases();
-            var where = songContent.name;
-            for (var t = songContent.parent; t != null; t = t.parent) where = t.name + "/" + where;
-            message += " Content: " + where + ", size " + ((RectTransform)songContent).rect.size;
-            var view = songContent.parent as RectTransform;
-            if (view) message += ", parent size " + view.rect.size;
-            if (first) message += ", first row size " + ((RectTransform)first.transform).rect.size;
+            bool match = true;
+            foreach (var word in words)
+                if (songNames[i].IndexOf(word, System.StringComparison.OrdinalIgnoreCase) < 0) { match = false; break; }
+            songRows[i].SetActive(match);
         }
-        Debug.Log(message);
+        // Jump back to the top so the first results are visible.
+        if (songContent) ((RectTransform)songContent).anchoredPosition = Vector2.zero;
     }
 
     // Makes rows stack from the top and lets the Scroll View scroll through them.
@@ -279,15 +284,39 @@ public class MusicUI : MonoBehaviour
         if (statsText && statsTimer <= 0f)
         {
             statsTimer = 1f;
-            var top = music.TopSong();
-            string artist;
-            double seconds;
-            bool hasArtist = music.TopArtist(out artist, out seconds);
-            statsText.text = "Hours listened: " + music.TotalHours.ToString("0.00")
-                + "\nTop song: " + (top == null ? "-" : top.title)
-                + "\nTop artist: " + (hasArtist ? artist : "-");
+            ShowStats();
         }
     }
+
+    // Ranked by number of plays. Time listened only breaks ties.
+    void ShowStats()
+    {
+        var played = music.RankedSongs(int.MaxValue).Where(x => x.plays > 0).ToList();
+
+        var topSong = played.OrderByDescending(x => x.plays).ThenByDescending(x => x.seconds).FirstOrDefault();
+
+        // An artist's count is the plays of all their songs added together.
+        var topArtist = played
+            .Where(x => !string.IsNullOrEmpty(x.artist) && x.artist != TagReader.UnknownArtist)
+            .GroupBy(x => ArtistKey(x.artist))
+            .OrderByDescending(g => g.Sum(x => x.plays))
+            .ThenByDescending(g => g.Sum(x => x.seconds))
+            .FirstOrDefault();
+
+        var t = System.TimeSpan.FromHours(music.TotalHours);
+        statsText.text = "Listening time: " + string.Format("{0:00}:{1:00}:{2:00}:{3:00}", t.Days, t.Hours, t.Minutes, t.Seconds)
+            + "\nTop song: " + (topSong == null ? "-" : topSong.title + " (" + Plays(topSong.plays) + ")")
+            + "\nTop artist: " + (topArtist == null ? "-" : topArtist.GroupBy(x => x.artist).OrderByDescending(g => g.Sum(x => x.plays)).First().Key + " (" + Plays(topArtist.Sum(x => x.plays)) + ")");
+    }
+
+    // "A.B. Cee", "ab cee" and "ABCEE" all become "abcee".
+    static string ArtistKey(string artist)
+    {
+        var key = new string(artist.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        return key.Length > 0 ? key : artist; // a name made only of symbols stays as it is
+    }
+
+    static string Plays(int count) { return count + (count == 1 ? " play" : " plays"); }
 
     static string Time(float seconds)
     {

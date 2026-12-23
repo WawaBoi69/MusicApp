@@ -59,6 +59,8 @@ namespace MusicApp
             failuresInRow = 0;
             cache.Retry(queue[index]);
             Begin(position, autoplay);
+            // autoplay is only off when restoring the last song at startup: don't count that as a play.
+            if (!autoplay) countedPlay = true;
         }
 
         /// <summary>Call after editing the playlist that is currently queued.</summary>
