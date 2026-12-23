@@ -41,6 +41,12 @@ namespace MusicApp
         public bool Shuffle { get { return library.Settings.shuffle; } }
         public int PreloadedCount { get { return player.PreloadedCount(); } }
 
+        public void EditSong(string path, string title, string artist)
+        {
+            library.SetInfo(path, title, artist);
+            if (SongsChanged != null) SongsChanged();
+        }
+
         // ---- Stats ----
 
         public double TotalHours { get { return library.Stats.totalSeconds / 3600.0; } }

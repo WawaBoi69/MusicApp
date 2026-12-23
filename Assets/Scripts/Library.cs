@@ -23,6 +23,18 @@ namespace MusicApp
     }
 
     [Serializable]
+    public class SongEdit
+    {
+        public string key, title, artist;
+    }
+
+    [Serializable]
+    public class Edits
+    {
+        public List<SongEdit> songs = new List<SongEdit>();
+    }
+
+    [Serializable]
     public class Settings
     {
         public string lastPlaylist = "";
@@ -42,7 +54,8 @@ namespace MusicApp
         public Stats Stats;
         public Settings Settings;
 
-        readonly string playlistDir, statsFile, settingsFile;
+        readonly string playlistDir, statsFile, settingsFile, editsFile;
+        readonly Edits edits;
         readonly Dictionary<string, SongStat> statByPath = new Dictionary<string, SongStat>();
         readonly Dictionary<string, SongInfo> infoCache = new Dictionary<string, SongInfo>();
 
@@ -52,7 +65,9 @@ namespace MusicApp
             playlistDir = Path.Combine(root, "Playlists");
             statsFile = Path.Combine(root, "stats.json");
             settingsFile = Path.Combine(root, "settings.json");
+            editsFile = Path.Combine(root, "edits.json");
             Directory.CreateDirectory(playlistDir);
+            edits = Load<Edits>(editsFile);
 
             Stats = Load<Stats>(statsFile);
             Settings = Load<Settings>(settingsFile);
@@ -68,8 +83,53 @@ namespace MusicApp
         {
             SongInfo info;
             if (!infoCache.TryGetValue(path, out info))
+            {
                 infoCache[path] = info = TagReader.Read(path);
+                var key = edits.songs.Count > 0 ? EditKey(path) : null;
+                var edit = edits.songs.Find(e => e.key == key);
+                if (edit != null)
+                {
+                    if (!string.IsNullOrEmpty(edit.title)) info.Title = edit.title;
+                    if (!string.IsNullOrEmpty(edit.artist)) info.Artist = edit.artist;
+                }
+            }
             return info;
+        }
+
+        // ---- Your corrections (the audio files are never changed) ----
+
+        // File name + size, so an edit is still found if you move the file to another folder.
+        static string EditKey(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? file.Name.ToLowerInvariant() + "|" + file.Length : null;
+        }
+
+        /// <summary>Leave both title and artist empty to go back to the file's own tags.</summary>
+        public void SetInfo(string path, string title, string artist)
+        {
+            var key = EditKey(path);
+            if (key == null) return;
+            title = (title ?? "").Trim();
+            artist = (artist ?? "").Trim();
+
+            edits.songs.RemoveAll(e => e.key == key);
+            if (title.Length > 0 || artist.Length > 0)
+                edits.songs.Add(new SongEdit { key = key, title = title, artist = artist });
+            WriteSafely(editsFile, JsonUtility.ToJson(edits, true));
+            infoCache.Clear();
+
+            // Update the stats too, including copies of this file in other folders.
+            var name = Path.GetFileName(path);
+            foreach (var stat in Stats.songs)
+            {
+                if (!string.Equals(Path.GetFileName(stat.path), name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (EditKey(stat.path) != key) continue;
+                var info = Info(stat.path);
+                stat.title = info.Title;
+                stat.artist = info.Artist;
+            }
+            Save();
         }
 
         // ---- Playlists (.m3u8 = plain text, one file path per line) ----

@@ -43,6 +43,14 @@ public class MusicUI : MonoBehaviour
     public Button addSongButton;
     public Button removeSongButton;
 
+    [Header("Fix title / artist")]
+    public Button editButton;
+    public GameObject editPanel;
+    public TMP_InputField titleInput;
+    public TMP_InputField artistInput;
+    public Button saveEditButton;
+    string editingPath;
+
     [Header("Stats")]
     public TMP_Text statsText;
 
@@ -101,6 +109,10 @@ public class MusicUI : MonoBehaviour
             for (int i = 0; i < music.Songs.Count; i++)
                 if (music.Songs[i] == music.CurrentPath) { music.RemoveSong(i); break; }
         });
+
+        if (editPanel) editPanel.SetActive(false);
+        if (editButton) editButton.onClick.AddListener(OpenEditor);
+        if (saveEditButton) saveEditButton.onClick.AddListener(SaveEdit);
 
         if (searchInput) searchInput.onValueChanged.AddListener(Search);
 
@@ -161,6 +173,34 @@ public class MusicUI : MonoBehaviour
         icon.preserveAspect = true; // no stretching
         icon.raycastTarget = false; // clicks go to the button
         return icon;
+    }
+
+    // Remembers which song you are editing, even if the next one starts while you type.
+    void OpenEditor()
+    {
+        // Pressing the edit button again closes the panel without saving.
+        if (editPanel && editPanel.activeSelf) { editPanel.SetActive(false); editingPath = null; return; }
+
+        var path = music.CurrentPath;
+        if (path == null || !titleInput || !artistInput) return;
+        editingPath = path;
+        titleInput.text = music.Info(path).Title;
+        artistInput.text = music.Info(path).Artist;
+        if (editPanel) editPanel.SetActive(true);
+    }
+
+    void SaveEdit()
+    {
+        if (editingPath == null) return;
+        var list = songContent as RectTransform;
+        var scroll = list ? list.anchoredPosition : Vector2.zero;
+
+        music.EditSong(editingPath, titleInput.text, artistInput.text);
+
+        if (list) list.anchoredPosition = scroll; // stay at the same place in the list
+        editingPath = null;
+        statsTimer = 0f;
+        if (editPanel) editPanel.SetActive(false);
     }
 
     void RefreshPlaylists()
